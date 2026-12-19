@@ -69,6 +69,7 @@ async function loadFilters(){
 
     startBgIfNeeded();
     loadCachedFins();  // proxyのキャッシュ済み財務データを復元
+    if(typeof syncWatchlistFile==="function")syncWatchlistFile();  // ウォッチリストのファイル二重化
   }catch(e){
     mSel.innerHTML=`<option value="">エラー</option>`;
     sSel.innerHTML=`<option value="">エラー</option>`;
@@ -122,7 +123,7 @@ async function loadCachedFins(){
   const btn=document.getElementById("cache-clear-btn");
   if(!btn)return;
   btn.addEventListener("click",async()=>{
-    if(!confirm("株価・銘柄マスター・コア条件のキャッシュを消去しますか？\n次回スクリーニングで最新の株価を取り直します。\n\n※財務データとウォッチリストは残ります"))return;
+    if(!confirm("株価・銘柄マスターのキャッシュを消去しますか？\n次回スクリーニングで最新の株価を取り直します。\n\n※財務データ・コア条件・ウォッチリストは残ります"))return;
     // 財務は1銘柄14秒＋マージで積み上げた履歴が再取得では戻らないため、
     // 明示的に二段階で確認したときだけ消す
     const alsoFins=confirm("財務データも消去しますか？\n\n【OK】財務も消去（全銘柄の再収集に数十分〜数時間かかります）\n【キャンセル】財務は残す（推奨）\n\n※消去する場合も cache/fins_cache.json.bak に退避されます");
@@ -133,12 +134,14 @@ async function loadCachedFins(){
       res=await r.json();
     }catch(e){}
     // フロント側キャッシュも消去
+    // コア条件は財務データから計算されるため、株価クリアでは消さない
+    // （①②は詳細を開かないと復活せず、再構築コストが財務に次いで高い）
     if(alsoFins)finsCache={};
     priceCache={};
-    condCache={};
+    if(alsoFins)condCache={};
     freshCodes=new Set();
     try{
-      localStorage.removeItem("screener_cond_cache");
+      if(alsoFins)localStorage.removeItem("screener_cond_cache");
       localStorage.removeItem("screener_last_price_date");
       localStorage.removeItem("screener_detect_day");
       localStorage.removeItem("screener_bg_next_code");
@@ -146,7 +149,7 @@ async function loadCachedFins(){
     bgIndex=0;bgInitialized=false;
     alert(alsoFins
       ? "キャッシュを消去しました（財務含む）。\n退避先: "+(res.backup||"（退避なし）")
-      : "株価・マスター・コア条件を消去しました。\n財務データ "+(res.fins_kept||0)+"銘柄分は保持しています。");
+      : "株価・マスターを消去しました。\n財務データ "+(res.fins_kept||0)+"銘柄分とコア条件は保持しています。");
     btn.disabled=false;btn.textContent="🗑 キャッシュ";
     updateBgUI();
   });

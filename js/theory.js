@@ -25,3 +25,48 @@ const fmtAlpha = v => (v>=0?"+":"")+Number(v).toFixed(1);
 const fmtPct1  = v => Number(v).toFixed(1);
 const fmtEps   = v => Number(v).toFixed(1);
 const fmtPbr   = v => Number(v).toFixed(2);
+
+// ══ 銘柄指標の共通計算（一覧・詳細パネル上部で共用） ════════════════
+// 別々に書くと数値がずれるため、理論株価・α値の計算はこの関数に一本化する。
+// 基準レコード: BPS>0 の最新レコード（四半期含む）
+// 予想経常利益の優先順:
+//   基準がFY   → 同じ期の来期予想(NxFOdP/NxFOP)、またはそれより新しい期の今期予想(FOdP/FOP)
+//   基準が四半期 → 同じ期の今期予想(FOdP/FOP)
+//   どちらも無い → 実績の年率換算（fSrc: FYは"実"、四半期は"推"）
+function calcStockMetrics(stmts,price){
+  if(!stmts||!stmts.length)return null;
+  const valid=stmts.filter(s=>safe(s.BPS)>0);
+  if(!valid.length)return null;
+  const ls=valid[valid.length-1];
+  const bps=safe(ls.BPS),ta=safe(ls.TA),eq=safe(ls.EqAR);
+  const eqNorm=eq>1?eq/100:eq;
+  const op=safe(ls.OdP||ls.OP);
+  const ns=safe(ls.Sales);
+  const shares=safe(ls.ShOutFY);
+  const q={'1Q':1,'2Q':2,'3Q':3,'FY':4}[ls.CurPerType]||4;
+  const annOp=q<4?op*(4/q):op;
+  let fOp=0,fSrc="";
+  for(let i=stmts.length-1;i>=0&&!fOp;i--){
+    const s=stmts[i];
+    let v=0,src="";
+    if(q===4){
+      if(s.CurFYEn>ls.CurFYEn){v=safe(s.FOdP||s.FOP);src="予";}
+      else if(s.CurFYEn===ls.CurFYEn){v=safe(s.NxFOdP||s.NxFOP);src="来";}
+    }else if(s.CurFYEn===ls.CurFYEn){
+      v=safe(s.FOdP||s.FOP);src="予";
+    }
+    if(v>0){fOp=v;fSrc=src;}
+  }
+  if(!fOp&&annOp>0){fOp=annOp;fSrc=q===4?"実":"推";}
+  const fEps=fOp>0&&shares>0?fOp*.7/shares:0;
+  const roa=annOp>0&&ta>0?annOp/ta:0;
+  const pbr=bps>0&&price>0?price/bps:1;
+  let div=0;
+  for(let i=stmts.length-1;i>=0;i--){
+    const v=safe(stmts[i].FDivAnn||stmts[i].FDivFY||stmts[i].DivAnn||stmts[i].NxFDivAnn);
+    if(v>0){div=v;break;}
+  }
+  const t=calcTheory(bps,fEps,roa,eqNorm,pbr);
+  return {ls,bps,ta,eq,eqNorm,op,ns,shares,annOp,fOp,fSrc,fEps,roa,pbr,div,t,
+          alpha:calcAlpha(t.theory,price)};
+}

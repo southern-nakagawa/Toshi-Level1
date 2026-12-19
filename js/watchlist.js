@@ -78,6 +78,52 @@ function saveWatchlists(){
   watchlistGroups[activeWatchlistName]=watchlist;
   localStorage.setItem("screener_wl_groups",JSON.stringify(watchlistGroups));
   localStorage.setItem("screener_wl_active",activeWatchlistName);
+  pushWatchlistFile();
+}
+
+// ── ファイル二重化（cache/watchlist.json） ──
+// 起動後にファイルと突き合わせる前（wlSynced=false）はファイルへ書かない。
+// localStorage の読み込み失敗で空になった状態がファイルを潰すのを防ぐ。
+let wlSynced=false;
+let wlPushTimer=null;
+function pushWatchlistFile(){
+  if(!wlSynced)return;
+  clearTimeout(wlPushTimer);
+  wlPushTimer=setTimeout(function(){
+    fetch(PROXY+"/proxy/watchlist",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({groups:watchlistGroups,active:activeWatchlistName})
+    }).catch(function(e){console.warn("[WL] ファイル保存失敗",e);});
+  },500);
+}
+
+// 接続完了時に呼ぶ: localStorage が空でファイルに中身があればファイルから復元
+async function syncWatchlistFile(){
+  try{
+    const r=await fetch(PROXY+"/proxy/watchlist");
+    const d=await r.json();
+    const count=g=>Object.values(g||{}).reduce((s,a)=>s+(Array.isArray(a)?a.length:0),0);
+    const localTotal=count(watchlistGroups);
+    const fileGroups=(d&&d.groups&&typeof d.groups==="object")?d.groups:null;
+    const fileTotal=count(fileGroups);
+    if(localTotal===0&&fileTotal>0){
+      watchlistGroups=fileGroups;
+      activeWatchlistName=(d.active&&fileGroups[d.active])?d.active:Object.keys(fileGroups)[0];
+      watchlist=watchlistGroups[activeWatchlistName];
+      localStorage.setItem("screener_wl_groups",JSON.stringify(watchlistGroups));
+      localStorage.setItem("screener_wl_active",activeWatchlistName);
+      wlSynced=true;
+      updateWlBadge();
+      console.log("[WL] ファイルから復元: "+fileTotal+"銘柄");
+      return;
+    }
+    wlSynced=true;
+    if(localTotal>0)pushWatchlistFile();  // 初回バックアップ
+    console.log("[WL] 同期完了: local "+localTotal+" / file "+fileTotal+"銘柄");
+  }catch(e){
+    console.warn("[WL] 同期失敗（ファイル保存は行いません）",e);
+  }
 }
 
 // グループ切り替え

@@ -97,7 +97,9 @@ async function loadDetail(code,screened){
     const myCode=code;
     const info=(masterCache||[]).find(s=>s.Code===code)||{};
     let stmts;
-    if(finsCache[code]&&finsCache[code].length&&!isFinsStale(finsCache[code])){
+    // BGで最近確認済みの銘柄は、本決算未到達（isFinsStale）でも取り直さない
+    const _recent=typeof isCheckedRecently==="function"&&isCheckedRecently(code);
+    if(finsCache[code]&&finsCache[code].length&&(_recent||!isFinsStale(finsCache[code]))){
       stmts=finsCache[code];
     }else{
       const _stale=finsCache[code]&&finsCache[code].length;
@@ -110,6 +112,7 @@ async function loadDetail(code,screened){
       if(activeCode!==myCode){detailLoading=false;return;}
       stmts=Array.isArray(fr.data)?fr.data:(fr.data?[fr.data]:[]);
       finsCache[code]=stmts;
+      if(typeof markFinsChecked==="function")markFinsChecked(code);  // 確認日を記録
     }
     // 株価取得: キャッシュ優先・空なら最大2回リトライ（稀な取得失敗対策）
     let quotes=[];
@@ -128,35 +131,18 @@ async function loadDetail(code,screened){
     }
     freshCodes.add(code);  // 閲覧済み → 明るく表示
 
-    const validStmtsD=stmts.filter(s=>parseFloat(s.BPS||0)>0);
-    const ls=validStmtsD.length?validStmtsD[validStmtsD.length-1]:(stmts.length?stmts[stmts.length-1]:{});
-    let fOp=0;
-    {
-      const _qD={'1Q':1,'2Q':2,'3Q':3,'FY':4}[ls.CurPerType]||4;
-      const _opTmp=safe(ls.OdP||ls.OP);
-      if(_qD===4&&_opTmp>0){fOp=_opTmp;}
-      else{for(let i=stmts.length-1;i>=0;i--){const v=safe(stmts[i].FOdP||stmts[i].FOP);if(v>0){fOp=v;break;}}}
-    }
-    let div=0;
-    for(let i=stmts.length-1;i>=0;i--){
-      const v=safe(stmts[i].FDivAnn||stmts[i].FDivFY||stmts[i].DivAnn||stmts[i].NxFDivAnn);
-      if(v>0){div=v;break;}
-    }
-    const bps   =safe(ls.BPS),ta=safe(ls.TA),eq=safe(ls.EqAR);
-    const op    =safe(ls.OdP||ls.OP),shares=safe(ls.ShOutFY);
-    const qNumD ={'1Q':1,'2Q':2,'3Q':3,'FY':4}[ls.CurPerType]||4;
-    const annOpD=qNumD<4?op*(4/qNumD):op;
-    const fEpsRaw=fOp>0&&shares>0?fOp*.7/shares:(annOpD>0&&shares>0?annOpD*.7/shares:0);
-    const roaRaw =annOpD>0&&ta>0?annOpD/ta:0;
+    // 株価は一覧の基準日の終値を優先（α値を銘柄間で比べるため日付をそろえる）
     const latestQ=quotes.length?quotes[quotes.length-1]:{};
     const latestPrice=safe(latestQ.C||latestQ.Close);
-    const price=screened?screened.price:(latestPrice||0);
-    const pbr =bps>0&&price>0?price/bps:1;
-    const t   =calcTheory(bps,fEpsRaw,roaRaw,eq,pbr);
-    const a   =calcAlpha(t.theory,price);
-    const opForUpper=fOp>0?fOp:annOpD;
-    const fEpsForUpper=opForUpper>0&&shares>0?opForUpper*.7/shares:0;
-    const tDisplay={...t,upper:calcTheory(bps,fEpsForUpper,roaRaw,eq,pbr).upper};
+    const _bq=screeningPrices&&screeningPrices[code];
+    const basePrice=_bq?safe(_bq.Close||_bq.C||_bq.AdjustmentClose):0;
+    const price=basePrice>0?basePrice:(screened?screened.price:(latestPrice||0));
+    // 指標計算は theory.js の共通関数（一覧と同じ結果になる）
+    const m=calcStockMetrics(stmts,price)||
+      {bps:0,eq:0,shares:0,fEps:0,fSrc:"",roa:0,pbr:1,div:0,t:calcTheory(0,0,0,0,1),alpha:null};
+    const {bps,eq,shares,pbr,div,t}=m;
+    const fEpsRaw=m.fEps,roaRaw=m.roa,a=m.alpha;
+    const tDisplay=t;
     const lv  =levelOf(a);
     const div4=div>0?Math.round(div/0.04):0;
     const vt  =price>0&&pbr<0.3&&(a??0)>100;
@@ -460,6 +446,7 @@ ${d.hist.length?`<div class="hist-wrap"><h4>財務履歴</h4>
       const j=await r.json();
       if(j.error)throw new Error(j.error);
       finsCache[d.code]=j.data||[];
+      if(typeof markFinsChecked==="function")markFinsChecked(d.code);  // 確認日を記録
       delete condCache[d.code];
       if(typeof saveCondCache==="function")saveCondCache();
       loadDetail(d.code,null);

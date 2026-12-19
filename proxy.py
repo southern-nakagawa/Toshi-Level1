@@ -19,6 +19,8 @@ CACHE_DIR         = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ca
 FINS_CACHE_FILE   = os.path.join(CACHE_DIR, "fins_cache.json")
 MASTER_CACHE_FILE = os.path.join(CACHE_DIR, "master_cache.json")
 PRICE_CACHE_FILE  = os.path.join(CACHE_DIR, "price_cache.json")
+WATCHLIST_FILE    = os.path.join(CACHE_DIR, "watchlist.json")
+DETAIL_PRICE_FILE = os.path.join(CACHE_DIR, "detail_price_cache.json")
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
@@ -52,6 +54,8 @@ valid_on_load = sum(1 for v in fins_cache.values() if v)
 print(f"[CACHE] キャッシュ変換: {valid_on_load}銘柄")
 master_cache = load_json(MASTER_CACHE_FILE)
 price_cache  = load_json(PRICE_CACHE_FILE) or {}
+# 詳細パネル用の銘柄別株価 {code: {"fetched": "YYYY-MM-DD", "data": [...]}}
+detail_price_cache = load_json(DETAIL_PRICE_FILE) or {}
 
 def _fins_key(s):
     # レコードの一意キー: 会計期末 + 期種別（1Q/2Q/3Q/FY）
@@ -160,6 +164,32 @@ def cache_info():
                     "master": len(master_cache) if master_cache else 0,
                     "prices": len(price_cache), "cache_dir": CACHE_DIR})
 
+@app.route("/proxy/watchlist", methods=["GET", "POST", "OPTIONS"])
+def watchlist_file():
+    """ウォッチリストのファイル二重化。
+    localStorage はブラウザ側で消えることがあるため、cache/watchlist.json にも保存する。
+    POST 時は直前の内容を watchlist.json.bak に退避してから上書きする。
+    キャッシュクリアの対象外（cache_clear は触らない）。
+    """
+    if request.method == "OPTIONS": return cors(Response())
+    if request.method == "GET":
+        d = load_json(WATCHLIST_FILE)
+        if not isinstance(d, dict):
+            return jsonify({"groups": None, "active": None})
+        return jsonify({"groups": d.get("groups"), "active": d.get("active")})
+    body = request.get_json(silent=True) or {}
+    groups = body.get("groups")
+    if not isinstance(groups, dict):
+        return jsonify({"ok": False, "error": "groups がありません"}), 400
+    prev = load_json(WATCHLIST_FILE)
+    if isinstance(prev, dict):
+        save_json(WATCHLIST_FILE + ".bak", prev)
+    save_json(WATCHLIST_FILE, {"groups": groups, "active": body.get("active"),
+                               "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    total = sum(len(v) for v in groups.values() if isinstance(v, list))
+    print(f"[WL] ウォッチリスト保存: {len(groups)}グループ / {total}銘柄")
+    return jsonify({"ok": True, "total": total})
+
 @app.route("/proxy/cache_clear", methods=["POST", "OPTIONS"])
 def cache_clear():
     """既定では株価・マスターのみクリア（B案）。
@@ -168,10 +198,10 @@ def cache_clear():
     再取得しても復元できないため、明示指定がない限り温存する。
     """
     if request.method == "OPTIONS": return cors(Response())
-    global fins_cache, master_cache, price_cache
+    global fins_cache, master_cache, price_cache, detail_price_cache
     clear_fins = request.args.get("fins", "") in ("1", "true", "yes")
-    master_cache = None; price_cache = {}
-    for f in [MASTER_CACHE_FILE, PRICE_CACHE_FILE]:
+    master_cache = None; price_cache = {}; detail_price_cache = {}
+    for f in [MASTER_CACHE_FILE, PRICE_CACHE_FILE, DETAIL_PRICE_FILE]:
         try: os.remove(f)
         except: pass
     backup = None
@@ -240,6 +270,19 @@ def prices():
             save_json(PRICE_CACHE_FILE, price_cache)
             print(f"[PRICE] {date}: {len(price_cache[date])}件保存")
             return jsonify({"data": price_cache[date]})
+        if code and not date:
+            # 銘柄別株価: 今日すでに取得済みならキャッシュを返す（Freeプランは1日1回しか増えない）
+            today = time.strftime("%Y-%m-%d")
+            ent = detail_price_cache.get(code)
+            if isinstance(ent, dict) and ent.get("fetched") == today and ent.get("data"):
+                return jsonify({"data": ent["data"], "from_cache": True})
+            d = jget("/v2/equities/bars/daily", {"code": code})
+            data = d.get("data", [])
+            if data:
+                detail_price_cache[code] = {"fetched": today, "data": data}
+                save_json(DETAIL_PRICE_FILE, detail_price_cache)
+                print(f"[PRICE] 銘柄別 {code}: {len(data)}件保存")
+            return jsonify({"data": data})
         params = {}
         if date: params["date"] = date
         if code: params["code"] = code
@@ -249,12 +292,15 @@ def prices():
         return jsonify({"error": str(e)}), 500
 
 # ── 財務サマリー（V2: /v2/fins/summary, レスポンスキー: data）──
+_bg_force_count = {"n": 0}  # BGの取り直し件数（20件ごとの保存用）
+
 @app.route("/proxy/fins")
 def fins():
     if not mem["api_key"]: return jsonify({"error": "未接続"}), 401
     try:
         code  = request.args.get("code", "")
         force = request.args.get("force", "") in ("1", "true", "yes")
+        lazy  = request.args.get("lazy", "") in ("1", "true", "yes")  # BGの取り直し: 即保存しない
         if code and code in fins_cache and not force:
             return jsonify({"data": fins_cache[code], "from_cache": True})
         if force and code:
@@ -266,9 +312,15 @@ def fins():
                 data = merge_fins(fins_cache[code], data)
             fins_cache[code] = data
             valid = sum(1 for v in fins_cache.values() if v)
-            if force:
+            if force and not lazy:
                 save_json(FINS_CACHE_FILE, fins_cache)
                 print(f"[CACHE] 強制再取得を即保存: {code} / 有効{valid}銘柄")
+            elif force and lazy:
+                # 67MBを13秒ごとに書かないよう、BGの取り直しは20件ごとに保存（終了時は save_all が拾う）
+                _bg_force_count["n"] += 1
+                if _bg_force_count["n"] % 20 == 0:
+                    save_json(FINS_CACHE_FILE, fins_cache)
+                    print(f"[CACHE] BG取り直し保存: {_bg_force_count['n']}件目 / 有効{valid}銘柄")
             elif valid % 20 == 0 and valid > 0:
                 save_json(FINS_CACHE_FILE, fins_cache)
                 print(f"[CACHE] 財務保存: 有効{valid} / 総{len(fins_cache)}銘柄")

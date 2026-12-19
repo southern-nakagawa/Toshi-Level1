@@ -25,44 +25,15 @@ function calcScreenResults(codes,prices,filters){
   for(const code of codes){
     const rawStmts=finsCache[code];
     if(!rawStmts||!rawStmts.length)continue;
-    // 最新レコード（四半期含む・BPS有）で統一
-    const validStmts=rawStmts.filter(s=>parseFloat(s.BPS||0)>0);
-    const stmt=validStmts.length?validStmts[validStmts.length-1]:null;
-    if(!stmt)continue;
     const pq=prices[code];if(!pq)continue;
     const price=safe(pq.Close||pq.C||pq.AdjustmentClose);
     if(price<=0)continue;
-    const bps   =safe(stmt.BPS);
-    const ta    =safe(stmt.TA||stmt.TotalAssets);
-    const eq    =safe(stmt.EqAR||stmt.EquityToAssetRatio);
-    const op    =safe(stmt.OdP||stmt.OP||stmt.OperatingProfit);
-    const shares=safe(stmt.ShOutFY||stmt.NumberOfSharesIssued);
-    const ns    =safe(stmt.Sales||stmt.NetSales);
+    // 指標計算は theory.js の共通関数（詳細パネル上部と同じ結果になる）
+    const m=calcStockMetrics(rawStmts,price);
+    if(!m)continue;
+    const {bps,ta,eq,eqNorm,op,ns,shares,fEps,roa,pbr,div,t}=m;
     if(bps<=0||ta<=0||shares<=0)continue;
-    // 四半期は経常利益を年率換算
-    const qNS={'1Q':1,'2Q':2,'3Q':3,'FY':4}[stmt.CurPerType]||4;
-    const annOp=qNS<4?op*(4/qNS):op;
-    // FY実績なら当期OdP優先、四半期なら最新FOdPを遡って取得
-    let fOp=0;
-    if(qNS===4&&annOp>0){
-      fOp=annOp;
-    }else{
-      for(let i=rawStmts.length-1;i>=0;i--){
-        const v=safe(rawStmts[i].FOdP||rawStmts[i].FOP||rawStmts[i].NxFOdP||rawStmts[i].NxFOP);
-        if(v>0){fOp=v;break;}
-      }
-    }
-    const eqNorm=eq>1?eq/100:eq;
-    const fEps=fOp>0?fOp*.7/shares:0;
-    const roa =annOp>0?annOp/ta:0;
-    const pbr =bps>0?price/bps:1;
-    let div=0;
-    for(let i=rawStmts.length-1;i>=0;i--){
-      const v=safe(rawStmts[i].FDivAnn||rawStmts[i].FDivFY||rawStmts[i].DivAnn||rawStmts[i].NxFDivAnn);
-      if(v>0){div=v;break;}
-    }
-    const t=calcTheory(bps,fEps,roa,eqNorm,pbr);
-    const a=calcAlpha(t.theory,price);
+    const a=m.alpha;
     if(a===null)continue;
     if(a<minA||a>maxA)continue;
     if(eqNorm*100<minEq)continue;
@@ -87,7 +58,8 @@ function calcScreenResults(codes,prices,filters){
       divYield, vt,
       condScore:_cond?_cond.score:null,
       sharpe:sharpeCache[code]?sharpeCache[code].sharpe:null,
-      opm:ns>0?Math.round(op/ns*1000)/10:null
+      opm:ns>0?Math.round(op/ns*1000)/10:null,
+      fSrc:m.fSrc
     });
   }
   return results;
@@ -323,6 +295,7 @@ async function runScreen(){
           const d=await r.json();
           finsCache[code]=d.data||[];
           freshCodes.add(code);  // 取得済み → 明るく表示
+          if(typeof markFinsChecked==="function")markFinsChecked(code);  // 確認日を記録
         }catch(e){
           if(e.name==="AbortError")throw e;
           finsCache[code]=[];
