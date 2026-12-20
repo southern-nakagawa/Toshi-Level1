@@ -242,35 +242,53 @@ async function loadDetail(code,screened){
 
 // ══ 現在株価を横バーに⭐でプロット（Yahoo Finance・チャート非干渉） ══════
 async function fetchRTBar(code,maxB,theory,jqPrice){
-  const row=document.getElementById("rt-bar-row");
-  if(!row)return;
+  const body=document.getElementById("trend-body");
   try{
-    const r=await fetch(PROXY+"/proxy/realtime?codes="+code);
+    const r=await fetch(PROXY+"/proxy/realtime?codes="+code+"&trend=1");
     const d=await r.json();
     const rt=(d.data||{})[code];
-    if(!rt||!rt.price)return;
-    const fill=document.getElementById("rt-bar-fill");
+    if(!rt||!rt.price){if(body)body.innerHTML='<span class="ms">現在株価を取得できませんでした</span>';return;}
+    // 「株価」バー（J-Quants基準日＝約90日前）の上に現在地の⭐を重ねる
     const star=document.getElementById("rt-bar-star");
-    const val=document.getElementById("rt-bar-val");
-    if(!fill||!star||!val)return;
-    const pos=Math.min(100,Math.round(rt.price/maxB*100));
-    const over=rt.price>maxB;
-    fill.style.width=pos+"%";
-    star.style.left=pos+"%";
-    star.style.display="";
-    // α値（理論株価 vs 現在株価）
-    const a=theory>0?Math.round((theory-rt.price)/rt.price*1000)/10:null;
-    // 90日前比（J-Quantsデータ日の株価 vs 現在株価）。上昇で+%。
-    const chg90=jqPrice>0?Math.round((rt.price-jqPrice)/jqPrice*1000)/10:null;
-    const c90c=chg90===null?"":chg90>=0?"var(--green)":"var(--red)";
-    const tag=rt.isPrev?"<span style='font-size:9px;color:var(--muted)'>前終</span> ":"";
-    val.innerHTML=tag+"¥"+fmtPrice(rt.price)+(over?"↑":"")
-      +(chg90!==null?" <span style='font-size:10px;color:"+c90c+"' data-tip='90日前(データ基準日)の株価からの増減'>90日前比"+(chg90>=0?"+":"")+chg90+"%</span>":"")
-      +(a!==null?" <span style='font-size:10px;color:"+(a>=0?"var(--green)":"var(--red)")+"'>α"+(a>=0?"+":"")+a+"%</span>":"");
-    row.style.display="";
+    const bg=document.getElementById("px-bar-bg");
+    if(star&&bg){
+      const pos=Math.min(100,Math.round(rt.price/maxB*100));
+      star.style.left=pos+"%";
+      star.style.display="";
+      bg.dataset.tip="⭐ 現在株価 ¥"+fmtPrice(rt.price)+(rt.isPrev?"（前回終値）":"")+"&#10;Yahoo Finance の参考値。バーは約90日前（J-Quants基準日）の株価";
+      bg.dataset.tip=bg.dataset.tip.replace("&#10;","\n");
+    }
+    if(body)renderTrendBlock(body,rt);
   }catch(e){
-    // 取得失敗時はバーを表示しない（チャート等に影響なし）
+    // 取得失敗時は⭐・トレンドを表示しない（チャート等に影響なし）
+    if(body)body.innerHTML='<span class="ms">現在株価を取得できませんでした</span>';
   }
+}
+
+// 株探のトレンド表示に相当（移動平均線の向き＋乖離率・Yahoo現在値ベース）
+function renderTrendBlock(body,rt){
+  const tr=rt.trend||{};
+  const sub=document.getElementById("trend-sub");
+  if(sub)sub.textContent="現在 ¥"+fmtPrice(rt.price)+(rt.isPrev?"（前回終値）":"");
+  const lbl={5:"目先",25:"短期",75:"中期",200:"長期"};
+  body.innerHTML=[5,25,75,200].map(function(n){
+    const t=tr[String(n)];
+    if(!t){
+      return '<div style="flex:1;text-align:center"><div style="font-size:10px;color:var(--muted)">'+lbl[n]+'</div>'
+        +'<div style="font-size:18px;line-height:30px;color:var(--muted)">—</div>'
+        +'<div style="font-size:10px;color:var(--muted)">'+n+'日線</div></div>';
+    }
+    const arrow={up:"↗",down:"↘",flat:"→"}[t.dir]||"→";
+    const col=t.dir==="up"?"var(--green)":t.dir==="down"?"var(--red)":"var(--muted)";
+    // 色は矢印（平均線の向き）だけに持たせる。乖離率は符号で読めるので通常色（色が食い違って見えるため）
+    const dc="inherit";
+    return '<div style="flex:1;text-align:center" data-tip="'+n+'日移動平均 ¥'+fmtPrice(t.ma)+'">'
+      +'<div style="font-size:10px;color:var(--muted)">'+lbl[n]+'</div>'
+      +'<div style="font-size:16px;line-height:24px;width:26px;margin:2px auto;color:'+col+';border:1.5px solid '+col+';border-radius:5px">'+arrow+'</div>'
+      +'<div style="font-size:10px;color:var(--muted)">'+n+'日線</div>'
+      +'<div style="font-size:11px;font-weight:700;color:'+dc+'">'+(t.dev>=0?"+":"")+Number(t.dev).toFixed(2)+'%</div>'
+      +'</div>';
+  }).join("");
 }
 
 function renderDetail(d){
@@ -353,6 +371,10 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div class="mv" id="sharpe-val">計算中…</div>
     <div class="ms" id="sharpe-sub"></div>
   </div>
+  <div class="mc" id="trend-card" data-tip="株価トレンド（株探の表示に相当）&#10;矢印＝移動平均線の向き（前日比）／％＝現在株価の移動平均からの乖離率&#10;Yahoo Finance の過去1年の日足から算出">
+    <div class="ml">株価トレンド <span id="trend-sub" style="margin-left:4px"></span></div>
+    <div id="trend-body" style="display:flex;gap:2px;margin-top:2px"><span class="ms">取得中…</span></div>
+  </div>
 </div>
 <div class="size-wrap">
   <h4 style="margin:0 0 8px;font-size:12px;color:var(--muted)">株規模・投資難易度</h4>
@@ -374,8 +396,9 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
 </div>
 <div class="bar-wrap"><h4>株価水準イメージ</h4>
   <div class="bar-row">
-    <span class="bar-lbl" style="color:var(--muted)" data-tip="J-Quantsの最新利用可能日の終値">株価</span>
-    <div class="bar-bg"><div class="bar-fill" style="width:${pct(d.price)}%;background:var(--accent)"></div></div>
+    <span class="bar-lbl" style="color:var(--muted)" data-tip="J-Quantsの最新利用可能日の終値（約90日前）。⭐は現在株価">株価</span>
+    <div class="bar-bg" id="px-bar-bg" style="position:relative;overflow:visible"><div class="bar-fill" style="width:${pct(d.price)}%;background:var(--accent)"></div>
+      <span id="rt-bar-star" style="position:absolute;top:50%;left:0;transform:translate(-50%,-50%);font-size:14px;line-height:1;display:none;pointer-events:none;z-index:3;text-shadow:0 0 3px rgba(0,0,0,.7)">⭐</span></div>
     <span class="bar-val" style="color:var(--accent)">¥${fmtPrice(d.price)}</span>
   </div>
   <div class="bar-row">
@@ -393,14 +416,6 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div class="bar-bg"><div class="bar-fill" style="width:${pct(d.div4)}%;background:var(--accent)"></div></div>
     <span class="bar-val" style="color:var(--accent)">¥${fmtPrice(d.div4)}</span>
   </div>`:""}
-  <div class="bar-row" id="rt-bar-row" style="display:none">
-    <span class="bar-lbl" style="color:#fbbf24" data-tip="Yahoo Financeの現在株価（参考値）。理論株価バーと比べ、90日経過後の現在地が分かります">現在⭐</span>
-    <div class="bar-bg" style="position:relative;overflow:visible">
-      <div class="bar-fill" id="rt-bar-fill" style="width:0%;background:rgba(251,191,36,.35)"></div>
-      <span id="rt-bar-star" style="position:absolute;top:50%;left:0;transform:translate(-50%,-50%);font-size:14px;line-height:1;display:none;pointer-events:none;z-index:3;text-shadow:0 0 3px rgba(0,0,0,.7)">⭐</span>
-    </div>
-    <span class="bar-val" id="rt-bar-val" style="color:#fbbf24"></span>
-  </div>
 </div>
 <div class="chart-wrap">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">

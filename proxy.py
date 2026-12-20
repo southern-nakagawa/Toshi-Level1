@@ -367,19 +367,39 @@ def fins_all():
 
 # ── Yahoo Finance 現在株価（横バーの⭐プロット用・スロットリング対象外） ──
 # v8 chart APIを使用（認証不要）。現在値が無い場合（相場開始前など）は前回終値を使用。
+def _calc_trend(closes, price):
+    """株探のトレンド表示に相当: 5/25/75/200日移動平均の向き（前日比）と乖離率。
+    closes は古い順の日足終値（Yahoo・当日分を含む）。データ不足の期間は None。
+    """
+    out = {}
+    for n in (5, 25, 75, 200):
+        if len(closes) < n + 1:
+            out[str(n)] = None
+            continue
+        ma      = sum(closes[-n:]) / n
+        ma_prev = sum(closes[-n - 1:-1]) / n
+        slope = (ma - ma_prev) / ma_prev * 100 if ma_prev else 0
+        if slope > 0.01:    d = "up"
+        elif slope < -0.01: d = "down"
+        else:               d = "flat"
+        out[str(n)] = {"ma": round(ma, 1), "dir": d,
+                       "dev": round((price - ma) / ma * 100, 2) if ma else 0}
+    return out
+
 @app.route("/proxy/realtime")
 def realtime():
     codes_param = request.args.get("codes", "")
     if not codes_param:
         return jsonify({"error": "codesを指定してください"}), 400
     code_list = [c.strip() for c in codes_param.split(",") if c.strip()][:20]
+    want_trend = request.args.get("trend", "") in ("1", "true", "yes")
     results = {}
     for code5 in code_list:
         ticker = code5[:4] + ".T"
         try:
             r = requests.get(
                 f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
-                params={"range": "5d", "interval": "1d"},
+                params={"range": "1y" if want_trend else "5d", "interval": "1d"},
                 headers={
                     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
                     "Accept": "application/json",
@@ -405,6 +425,13 @@ def realtime():
                 "time":      meta.get("regularMarketTime"),
                 "isPrev":    meta.get("regularMarketPrice") is None,  # 前回終値を使ったか
             }
+            if want_trend:
+                try:
+                    q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
+                    closes = [c for c in (q.get("close") or []) if c]
+                    results[code5]["trend"] = _calc_trend(closes, price)
+                except Exception as e:
+                    print(f"[REALTIME] {code5} トレンド計算エラー: {e}")
         except Exception as e:
             print(f"[REALTIME] {code5} エラー: {e}")
     print(f"[REALTIME] {len(results)}/{len(code_list)}件")

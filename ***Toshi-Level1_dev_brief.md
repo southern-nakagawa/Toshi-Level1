@@ -127,10 +127,12 @@ find . -type d \( -name cache -o -name .git -o -name __pycache__ \) -prune -o -p
 - detail.js に calcSharpe＋詳細カード（renderSharpeBlock）、table.js に列（buildSharpeCell/updateRowSharpe）
 - screening.js に sharpe フィールド（ソート用）、index.html にソート可能な「シャープ」列ヘッダ
 
-### 5.6 現在株価⭐バー（detail.js / proxy.py）
-- 詳細パネルの「株価水準イメージ」バーに現在株価を⭐でプロット
-- Yahoo Finance v8 chart API 経由（認証不要）。現在値が無い場合（相場前・休場）は**前回終値**を使用（「前終」タグ表示）
-- 表示：現在株価・**90日前比**（データ基準日の株価からの騰落率・上昇で+%）・α値
+### 5.6 現在株価⭐と株価トレンド（detail.js / proxy.py・2026-12-20改定）
+- **⭐**：「株価水準イメージ」の一番上の「株価」バー（J-Quants基準日＝約90日前）の上に、現在株価の位置を⭐だけで重ねる（`px-bar-bg` 内の `rt-bar-star`）。現在値はバーのツールチップに表示。旧版の「現在⭐」行（現在値・90日前比・α値の3項目）は廃止
+- Yahoo Finance v8 chart API 経由（認証不要）。現在値が無い場合（相場前・休場）は**前回終値**を使用
+- **株価トレンド枠**（シャープレシオの隣・1列分・`trend-card`）：株探のトレンド表示に相当。目先5日線・短期25日線・中期75日線・長期200日線の**向き**（移動平均の前日比。±0.01%未満は横ばい →）と**乖離率**（現在株価 − 移動平均）÷ 移動平均。色は矢印だけ（上向き＝緑・下向き＝赤。株探は赤・青）。乖離率は通常色（矢印の向きと乖離の符号は別物で、両方に色を付けると食い違って見えるため）。グラフへの移動平均線の追加は見送り（グラフは約90日遅れのJ-Quantsで、線が多くなり見づらいため）
+- 計算は proxy.py の `_calc_trend(closes, price)`。`/proxy/realtime?codes=&trend=1` のときだけ Yahoo から過去1年の日足を取得して計算（`trend` なしは従来どおり5日分）
+- 描画は detail.js の `renderTrendBlock(body, rt)`
 - **チャート完全非干渉**：fetchRTBar を setTimeout でイベントループ後に実行。過去に fetch が try-catch 内でチャートを壊した経緯あり
 - ⭐は `overflow:visible`＋`z-index`＋`text-shadow` で上下切れ回避
 
@@ -179,7 +181,7 @@ find . -type d \( -name cache -o -name .git -o -name __pycache__ \) -prune -o -p
 - シャープレシオ `screener_sharpe_cache` はクリア対象外。元々「詳細を一度開いた銘柄のみ」の仕様
 
 ### 5.13 proxy.py エンドポイント
-`/proxy/connect` `/disconnect` `/status` `/master` `/prices`（date=一括／code=個別・当日キャッシュ） `/fins`（code=&force=1&lazy=1） `/fins_all`（全キャッシュ一括・app.run前） `/realtime`（Yahoo Finance現在値・v8 chart） `/cache_info` `/cache_clear`（?fins=1で財務も消去） `/watchlist`（GET／POST・ファイル二重化） `/shutdown`
+`/proxy/connect` `/disconnect` `/status` `/master` `/prices`（date=一括／code=個別・当日キャッシュ） `/fins`（code=&force=1&lazy=1） `/fins_all`（全キャッシュ一括・app.run前） `/realtime`（Yahoo Finance現在値・v8 chart・&trend=1で移動平均トレンド） `/cache_info` `/cache_clear`（?fins=1で財務も消去） `/watchlist`（GET／POST・ファイル二重化） `/shutdown`
 
 ### 5.14 BGの財務取り直し（background.js・2026-12全面改定）
 - **方針**：一覧の表示順（上から）→ 一覧に無い銘柄はマスター順で、「最終確認から `FRESH_DAYS`（30日）を超えた」銘柄を13秒/件で取り直す
