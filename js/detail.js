@@ -268,8 +268,10 @@ async function fetchRTBar(code,maxB,theory,jqPrice){
 // 株探のトレンド表示に相当（移動平均線の向き＋乖離率・Yahoo現在値ベース）
 function renderTrendBlock(body,rt){
   const tr=rt.trend||{};
-  const sub=document.getElementById("trend-sub");
-  if(sub)sub.textContent="現在 ¥"+fmtPrice(rt.price)+(rt.isPrev?"（前回終値）":"");
+  const tp=document.getElementById("trend-price");
+  if(tp)tp.textContent="¥"+fmtPrice(rt.price);
+  const pv=document.getElementById("trend-prev");
+  if(pv)pv.textContent=rt.isPrev?"（前回終値）":"";
   const lbl={5:"目先",25:"短期",75:"中期",200:"長期"};
   body.innerHTML=[5,25,75,200].map(function(n){
     const t=tr[String(n)];
@@ -371,9 +373,14 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div class="mv" id="sharpe-val">計算中…</div>
     <div class="ms" id="sharpe-sub"></div>
   </div>
-  <div class="mc" id="trend-card" data-tip="株価トレンド（株探の表示に相当）&#10;矢印＝移動平均線の向き（前日比）／％＝現在株価の移動平均からの乖離率&#10;Yahoo Finance の過去1年の日足から算出">
-    <div class="ml">株価トレンド <span id="trend-sub" style="margin-left:4px"></span></div>
-    <div id="trend-body" style="display:flex;gap:2px;margin-top:2px"><span class="ms">取得中…</span></div>
+  <div class="mc" id="trend-card" style="display:flex;align-items:flex-end;gap:8px" data-tip="株価トレンド（株探の表示に相当）&#10;矢印＝移動平均線の向き（前日比）／％＝現在株価の移動平均からの乖離率&#10;Yahoo Finance の過去1年の日足から算出">
+    <div id="trend-body" style="display:flex;gap:2px;flex:1"><span class="ms">取得中…</span></div>
+    <div style="flex-shrink:0">
+      <div class="ml">株価トレンド</div>
+      <div class="ml" style="margin-bottom:0">現在<span id="trend-prev" style="margin-left:4px"></span></div>
+      <div class="mv" id="trend-price">—</div>
+      <div class="ms">乖離率</div>
+    </div>
   </div>
 </div>
 <div class="size-wrap">

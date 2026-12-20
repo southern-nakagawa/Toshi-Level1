@@ -133,6 +133,7 @@ find . -type d \( -name cache -o -name .git -o -name __pycache__ \) -prune -o -p
 - **株価トレンド枠**（シャープレシオの隣・1列分・`trend-card`）：株探のトレンド表示に相当。目先5日線・短期25日線・中期75日線・長期200日線の**向き**（移動平均の前日比。±0.01%未満は横ばい →）と**乖離率**（現在株価 − 移動平均）÷ 移動平均。色は矢印だけ（上向き＝緑・下向き＝赤。株探は赤・青）。乖離率は通常色（矢印の向きと乖離の符号は別物で、両方に色を付けると食い違って見えるため）。グラフへの移動平均線の追加は見送り（グラフは約90日遅れのJ-Quantsで、線が多くなり見づらいため）
 - 計算は proxy.py の `_calc_trend(closes, price)`。`/proxy/realtime?codes=&trend=1` のときだけ Yahoo から過去1年の日足を取得して計算（`trend` なしは従来どおり5日分）
 - 描画は detail.js の `renderTrendBlock(body, rt)`
+- 枠のレイアウト：左に4本分の矢印と乖離率（`trend-body`）、右に説明欄（「株価トレンド」／「現在」（前回終値のときは注記 `trend-prev`）／現在株価を他の数値と同じ `.mv` フォントで表示 `trend-price`／「乖離率」）。説明欄は下揃えで、「乖離率」が％の行と同じ高さに来る
 - **チャート完全非干渉**：fetchRTBar を setTimeout でイベントループ後に実行。過去に fetch が try-catch 内でチャートを壊した経緯あり
 - ⭐は `overflow:visible`＋`z-index`＋`text-shadow` で上下切れ回避
 
