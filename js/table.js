@@ -45,7 +45,11 @@ function buildSharpeCell(code){
 function renderTable(rows){
   const tbody=document.getElementById("results-tbody");
   tbody.innerHTML="";
-  rows.forEach(function(r){
+  rows.forEach(function(r){tbody.appendChild(buildRow(r));});
+}
+
+// 1行分の <tr> を作る（renderTable と refreshRow で共用）
+function buildRow(r){
     const tr=document.createElement("tr");
     tr.dataset.code=r.code;
     if(r.code===activeCode)tr.classList.add("active");
@@ -66,8 +70,7 @@ function renderTable(rows){
         tr.classList.add("active");
         loadDetail(r.code,r);
       });
-      tbody.appendChild(tr);
-      return;
+      return tr;
     }
     if(!r.incomplete&&!freshCodes.has(r.code))tr.style.opacity="0.55";
     tr.innerHTML=
@@ -97,8 +100,23 @@ function renderTable(rows){
       tr.classList.add("active");
       loadDetail(r.code,r);
     });
-    tbody.appendChild(tr);
-  });
+    return tr;
+}
+
+// 財務の取り直し後に、その銘柄の行だけ再計算して差し替える
+// （BGが取り直しても一覧は古い財務で計算されたまま残り、詳細と数値がずれるため）
+// 並び順・フィルタは再判定しない。基準日の株価が無い行（ウォッチリストの補完分等）は触らない
+function refreshRow(code){
+  const old=document.querySelector('#results-tbody tr[data-code="'+code+'"]');
+  if(!old||old.querySelector('[colspan]'))return;
+  if(!screeningPrices||!screeningPrices[code])return;
+  const loose={minA:-Infinity,maxA:Infinity,minEq:0,minRoa:0,minDiv:0,noTrap:false,minCond:0};
+  const res=calcScreenResults([code],screeningPrices,loose);
+  if(!res.length)return;
+  const r=res[0];
+  const i=lastResults.findIndex(function(x){return x.code===code;});
+  if(i>=0)lastResults[i]=r;
+  old.replaceWith(buildRow(r));
 }
 
 // テーブル行のコア条件セルを差し替え（detail計算/BG計算後に呼ばれる）

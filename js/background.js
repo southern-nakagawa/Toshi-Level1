@@ -26,6 +26,7 @@ function markFinsChecked(code){
   finsCheckedAt[code]=bgTodayStr();
   try{localStorage.setItem("screener_fins_checked",JSON.stringify(finsCheckedAt));}catch(e){}
   freshCodes.add(code);
+  if(typeof refreshRow==="function")refreshRow(code);  // 一覧の行を最新の財務で再計算
   if(typeof brightenRow==="function")brightenRow(code);
   if(typeof updateRowBadge==="function")updateRowBadge(code);
 }
