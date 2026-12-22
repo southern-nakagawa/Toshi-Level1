@@ -260,6 +260,14 @@ async function fetchRTBar(code,maxB,theory,jqPrice){
     }
     if(body)renderTrendBlock(body,rt);
     renderSplitNote(rt,jqPrice);
+    // 基準日（約90日前）の株価からの騰落率
+    const _chg=document.getElementById("trend-chg");
+    if(_chg&&jqPrice>0){
+      const p=Math.round((rt.price-jqPrice)/jqPrice*100);
+      _chg.textContent="（"+(p>0?"+":"")+p+"%）";
+      _chg.style.color=p<0?"var(--red)":p>0?"var(--green)":"";
+      _chg.dataset.tip="基準日（"+(screeningDate||"—")+"）の株価 ¥"+fmtPrice(jqPrice)+" からの騰落率";
+    }
   }catch(e){
     // 取得失敗時は⭐・トレンドを表示しない（チャート等に影響なし）
     if(body)body.innerHTML='<span class="ms">現在株価を取得できませんでした</span>';
@@ -399,7 +407,7 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div id="trend-body" style="display:flex;gap:2px;flex:1"><span class="ms">取得中…</span></div>
     <div style="flex-shrink:0">
       <div class="ml">株価トレンド</div>
-      <div class="ml" style="margin-bottom:0">現在<span id="trend-prev" style="margin-left:4px"></span><span id="split-note" style="margin-left:4px;color:var(--amber)"></span></div>
+      <div class="ml" style="margin-bottom:0">現在<span id="trend-chg" style="margin-left:4px"></span><span id="trend-prev" style="margin-left:4px"></span><span id="split-note" style="margin-left:4px;color:var(--amber)"></span></div>
       <div class="mv" id="trend-price">—</div>
       <div class="ms">乖離率</div>
     </div>
