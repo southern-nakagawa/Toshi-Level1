@@ -26,10 +26,11 @@ function calcScreenResults(codes,prices,filters){
     const rawStmts=finsCache[code];
     if(!rawStmts||!rawStmts.length)continue;
     const pq=prices[code];if(!pq)continue;
-    const price=safe(pq.Close||pq.C||pq.AdjustmentClose);
+    // 調整後終値（AdjC）を優先: 基準日より後の株式分割を J-Quants が反映済みなら分割後の基準になる
+    const price=safe(pq.AdjC||pq.Close||pq.C||pq.AdjustmentClose);
     if(price<=0)continue;
     // 指標計算は theory.js の共通関数（詳細パネル上部と同じ結果になる）
-    const m=calcStockMetrics(rawStmts,price);
+    const m=calcStockMetrics(rawStmts,price,safe(pq.MktCap));
     if(!m)continue;
     const {bps,ta,eq,eqNorm,op,ns,shares,fEps,roa,pbr,div,t}=m;
     if(bps<=0||ta<=0||shares<=0)continue;

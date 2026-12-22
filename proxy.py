@@ -399,7 +399,8 @@ def realtime():
         try:
             r = requests.get(
                 f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
-                params={"range": "1y" if want_trend else "5d", "interval": "1d"},
+                params=({"range": "1y", "interval": "1d", "events": "split"} if want_trend
+                        else {"range": "5d", "interval": "1d"}),
                 headers={
                     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
                     "Accept": "application/json",
@@ -428,8 +429,25 @@ def realtime():
             if want_trend:
                 try:
                     q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
-                    closes = [c for c in (q.get("close") or []) if c]
+                    ts = res[0].get("timestamp") or []
+                    splits = list(((res[0].get("events") or {}).get("splits") or {}).values())
+                    # Yahoo の終値は分割未調整。分割日より前の終値を分割後の基準に直す
+                    closes = []
+                    for t, c in zip(ts, q.get("close") or []):
+                        if not c:
+                            continue
+                        f = 1.0
+                        for s in splits:
+                            num, den = s.get("numerator") or 0, s.get("denominator") or 0
+                            if num and den and t < (s.get("date") or 0):
+                                f *= num / den
+                        closes.append(c / f)
                     results[code5]["trend"] = _calc_trend(closes, price)
+                    # 分割情報（詳細パネルの注記用）。日付は日本時間
+                    results[code5]["splits"] = [
+                        {"date": time.strftime("%Y-%m-%d", time.localtime(s.get("date") or 0)),
+                         "num": s.get("numerator") or 0, "den": s.get("denominator") or 0}
+                        for s in splits]
                 except Exception as e:
                     print(f"[REALTIME] {code5} トレンド計算エラー: {e}")
         except Exception as e:

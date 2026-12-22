@@ -33,16 +33,34 @@ const fmtPbr   = v => Number(v).toFixed(2);
 //   基準がFY   → 同じ期の来期予想(NxFOdP/NxFOP)、またはそれより新しい期の今期予想(FOdP/FOP)
 //   基準が四半期 → 同じ期の今期予想(FOdP/FOP)
 //   どちらも無い → 実績の年率換算（fSrc: FYは"実"、四半期は"推"）
-function calcStockMetrics(stmts,price){
+// 株式分割（併合）比の判定: 基準日の株数 ÷ 基準レコードの株数 が既知の比に3%以内で一致すれば採用
+// 分割は 1.5・2・2.5・3…100倍（複数回の分割の組み合わせ 4×2=8 等も含む）、併合は 1/2…1/100
+const SPLIT_RATIOS=(function(){
+  const a=[1.5,2.5];
+  for(let n=2;n<=100;n++){a.push(n);a.push(1/n);}
+  return a;
+})();
+function detectSplitFactor(curShares,recShares){
+  if(!(curShares>0)||!(recShares>0))return 1;
+  const r=curShares/recShares;
+  for(const c of SPLIT_RATIOS){if(Math.abs(r-c)/c<0.03)return c;}
+  return 1;
+}
+
+// mktCap: 一括株価の時価総額（百万円）。基準日の株数を出して、基準レコード開示後の株式分割を補正する
+function calcStockMetrics(stmts,price,mktCap){
   if(!stmts||!stmts.length)return null;
   const valid=stmts.filter(s=>safe(s.BPS)>0);
   if(!valid.length)return null;
   const ls=valid[valid.length-1];
-  const bps=safe(ls.BPS),ta=safe(ls.TA),eq=safe(ls.EqAR);
+  const lsIdx=stmts.lastIndexOf(ls);
+  const curShares=mktCap>0&&price>0?mktCap*1e6/price:0;
+  const split=detectSplitFactor(curShares,safe(ls.ShOutFY));
+  const bps=safe(ls.BPS)/split,ta=safe(ls.TA),eq=safe(ls.EqAR);
   const eqNorm=eq>1?eq/100:eq;
   const op=safe(ls.OdP||ls.OP);
   const ns=safe(ls.Sales);
-  const shares=safe(ls.ShOutFY);
+  const shares=safe(ls.ShOutFY)*split;
   const q={'1Q':1,'2Q':2,'3Q':3,'FY':4}[ls.CurPerType]||4;
   const annOp=q<4?op*(4/q):op;
   let fOp=0,fSrc="";
@@ -61,12 +79,24 @@ function calcStockMetrics(stmts,price){
   const fEps=fOp>0&&shares>0?fOp*.7/shares:0;
   const roa=annOp>0&&ta>0?annOp/ta:0;
   const pbr=bps>0&&price>0?price/bps:1;
-  let div=0;
+  let div=0,divIdx=-1;
   for(let i=stmts.length-1;i>=0;i--){
     const v=safe(stmts[i].FDivAnn||stmts[i].FDivFY||stmts[i].DivAnn||stmts[i].NxFDivAnn);
-    if(v>0){div=v;break;}
+    if(v>0){div=v;divIdx=i;break;}
+  }
+  if(split!==1&&div>0){
+    if(divIdx<=lsIdx){
+      div=div/split;  // 基準レコード以前の配当は分割前の基準
+    }else{
+      // 新しい開示の予想は分割後の基準で出ていることが多い。基準レコードの実績配当との比で判定
+      const ref=safe(ls.DivAnn||ls.FDivAnn);
+      if(ref>0){
+        const lr=Math.log(ref/div),lf=Math.log(split);
+        if(Math.abs(lr-lf)>=Math.abs(lr))div=div/split;  // 分割前の基準に近い → 補正
+      }
+    }
   }
   const t=calcTheory(bps,fEps,roa,eqNorm,pbr);
-  return {ls,bps,ta,eq,eqNorm,op,ns,shares,annOp,fOp,fSrc,fEps,roa,pbr,div,t,
+  return {ls,bps,ta,eq,eqNorm,op,ns,shares,annOp,fOp,fSrc,fEps,roa,pbr,div,t,split,
           alpha:calcAlpha(t.theory,price)};
 }

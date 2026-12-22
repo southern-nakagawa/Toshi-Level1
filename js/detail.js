@@ -135,10 +135,10 @@ async function loadDetail(code,screened){
     const latestQ=quotes.length?quotes[quotes.length-1]:{};
     const latestPrice=safe(latestQ.C||latestQ.Close);
     const _bq=screeningPrices&&screeningPrices[code];
-    const basePrice=_bq?safe(_bq.Close||_bq.C||_bq.AdjustmentClose):0;
+    const basePrice=_bq?safe(_bq.AdjC||_bq.Close||_bq.C||_bq.AdjustmentClose):0;  // 一覧と同じく調整後終値を優先
     const price=basePrice>0?basePrice:(screened?screened.price:(latestPrice||0));
     // 指標計算は theory.js の共通関数（一覧と同じ結果になる）
-    const m=calcStockMetrics(stmts,price)||
+    const m=calcStockMetrics(stmts,price,(_bq&&basePrice>0)?safe(_bq.MktCap):0)||
       {bps:0,eq:0,shares:0,fEps:0,fSrc:"",roa:0,pbr:1,div:0,t:calcTheory(0,0,0,0,1),alpha:null};
     const {bps,eq,shares,pbr,div,t}=m;
     const fEpsRaw=m.fEps,roaRaw=m.roa,a=m.alpha;
@@ -259,10 +259,31 @@ async function fetchRTBar(code,maxB,theory,jqPrice){
       bg.dataset.tip=bg.dataset.tip.replace("&#10;","\n");
     }
     if(body)renderTrendBlock(body,rt);
+    renderSplitNote(rt,jqPrice);
   }catch(e){
     // 取得失敗時は⭐・トレンドを表示しない（チャート等に影響なし）
     if(body)body.innerHTML='<span class="ms">現在株価を取得できませんでした</span>';
   }
+}
+
+// 基準日より後の株式分割を注記（Yahooの分割情報）。
+// 基準日の株価 ÷ 現在値 が分割比に近ければ J-Quants 未反映（株価・BPS等は分割前の基準のまま）
+// 未反映のときだけ短く出す（反映済み・基準日不明のときは出さない）
+function renderSplitNote(rt,basePrice){
+  const el=document.getElementById("split-note");
+  if(!el)return;
+  el.textContent="";
+  const bd=screeningDate;
+  if(!bd)return;  // スクリーニング完了前は基準日が無く判定できない
+  const after=(rt.splits||[]).filter(function(s){return s.date>bd&&s.num>0&&s.den>0;});
+  if(!after.length)return;
+  const f=after.reduce(function(p,s){return p*s.num/s.den;},1);
+  const r=basePrice>0&&rt.price>0?basePrice/rt.price:1;
+  const unreflected=Math.abs(Math.log(r)-Math.log(f))<Math.abs(Math.log(r));
+  if(!unreflected)return;
+  const label=after.map(function(s){return s.date+" 1→"+Number((s.num/s.den).toFixed(2));}).join("、");
+  el.textContent="✂1→"+Number(f.toFixed(2))+"未反映";
+  el.dataset.tip="基準日（"+bd+"）より後に株式分割（"+label+"）。\nJ-Quants未反映のため、株価・BPS・理論株価等は分割前の基準（α値は正しい）";
 }
 
 // 株探のトレンド表示に相当（移動平均線の向き＋乖離率・Yahoo現在値ベース）
@@ -343,6 +364,7 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div class="ml">株価（基準日: ${d.screeningDate||"―"}）</div>
     <div class="mv">¥${fmtPrice(d.price)}</div>
     <div class="ms">PBR: ${fmtPbr(d.pbr)}倍${d.latestPrice&&d.latestPrice!==d.price?` ／ 参考最新: <span style="color:var(--amber)">¥${fmtPrice(d.latestPrice)}</span>`:""}</div>
+
   </div>
   <div class="mc hl">
     <div class="ml">α値（割安度）</div>
@@ -377,7 +399,7 @@ ${d.vt?`<div class="vt-banner" data-tip="PBR ${fmtPbr(d.pbr)}倍かつα値 +${f
     <div id="trend-body" style="display:flex;gap:2px;flex:1"><span class="ms">取得中…</span></div>
     <div style="flex-shrink:0">
       <div class="ml">株価トレンド</div>
-      <div class="ml" style="margin-bottom:0">現在<span id="trend-prev" style="margin-left:4px"></span></div>
+      <div class="ml" style="margin-bottom:0">現在<span id="trend-prev" style="margin-left:4px"></span><span id="split-note" style="margin-left:4px;color:var(--amber)"></span></div>
       <div class="mv" id="trend-price">—</div>
       <div class="ms">乖離率</div>
     </div>
