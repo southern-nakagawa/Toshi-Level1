@@ -188,8 +188,9 @@ async function loadDetail(code,screened){
         const _annualOp=qNum<4?_op*(4/qNum):_op,_roa=_annualOp>0&&_ta>0?_annualOp/_ta:0;
         const _fOpEff=isFY?(_fOp>0?_fOp:_op):(_fOp>0?_fOp:_annualOp),_isFcast=_fOp>0;
         const _fEps=_fOpEff>0&&_sh>0?_fOpEff*.7/_sh:0;
-        const _opU=Math.max(_fOp,isFY?_op:_annualOp),_fEpsU=_opU>0&&_sh>0?_opU*.7/_sh:0;
-        const _t=calcTheory(_bps,_fEps,_roa,_eqN,1),_tU=calcTheory(_bps,_fEpsU,_roa,_eqN,1);
+        // 上限株価も理論株価と同じ予想EPSで計算（詳細上部・一覧の共通関数と揃える）
+        // 旧版は「予想と実績年率換算の大きい方」で、1Qが突出した銘柄（例:日本触媒41140）で上限が跳ねていた
+        const _t=calcTheory(_bps,_fEps,_roa,_eqN,1),_tU=_t;
         const pEnd=approxPeriodEnd(s),pEndStr=pEnd.toISOString().slice(0,10);
         const periodLabel=isFY?(s.CurFYEn||"").slice(0,7):pEnd.toISOString().slice(0,7)+" ("+s.CurPerType+")";
         const sf=getCumSplitFactor(pEndStr),splitNote=sf>1?"÷"+sf:"";
